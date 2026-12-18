@@ -8,12 +8,14 @@ import type {
   PaperTone,
   ShapeItem,
   StickyNoteItem,
+  StudyTapeItem,
 } from '../types/notes';
 import { getFontCssFamily } from './handwritingFonts';
 import { renderPdfPageToCanvas } from './pdfEngine';
 import { getHeartOutlinePoints, getNormalizedBox, getPolygonVertices } from './shapeGeometry';
 import { drawStickerToCanvas } from './stickers';
 import { getStickyNotePalette } from './stickyNotes';
+import { getStudyTapePalette } from './studyTape';
 import { PAPER_TONE_OPTIONS, resolvePaperTone } from './templates';
 
 export function drawCoverPageBackground(
@@ -643,6 +645,42 @@ export function drawStickyNoteToCanvas(ctx: CanvasRenderingContext2D, note: Stic
   ctx.restore();
 }
 
+export function drawStudyTape(ctx: CanvasRenderingContext2D, tape: StudyTapeItem): void {
+  const pal = getStudyTapePalette(tape.color);
+  ctx.save();
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(tape.x, tape.y, tape.width, tape.height, 4);
+  } else {
+    ctx.rect(tape.x, tape.y, tape.width, tape.height);
+  }
+  ctx.clip();
+
+  if (tape.revealed) {
+    ctx.fillStyle = pal.hex;
+    ctx.globalAlpha = 0.14;
+    ctx.fillRect(tape.x, tape.y, tape.width, tape.height);
+    ctx.globalAlpha = 0.6;
+    ctx.strokeStyle = pal.hex;
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([4, 4]);
+    ctx.strokeRect(tape.x + 0.5, tape.y + 0.5, tape.width - 1, tape.height - 1);
+  } else {
+    ctx.fillStyle = pal.hex;
+    ctx.fillRect(tape.x, tape.y, tape.width, tape.height);
+    ctx.strokeStyle = pal.stripe;
+    ctx.globalAlpha = 0.35;
+    ctx.lineWidth = 4;
+    for (let sx = tape.x - tape.height; sx < tape.x + tape.width + tape.height; sx += 14) {
+      ctx.beginPath();
+      ctx.moveTo(sx, tape.y + tape.height);
+      ctx.lineTo(sx + tape.height, tape.y);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 async function renderPageCompositeCanvas(
   page: PageData,
   pdfBytesMap: Map<string, Uint8Array>,
@@ -734,6 +772,11 @@ async function renderPageCompositeCanvas(
       ctx.fillText(prefix + line, t.x, t.y + idx * t.fontSize * 1.35);
     });
     ctx.restore();
+  }
+
+  // Study Tape Active Recall Masks
+  for (const tape of page.studyTapes ?? []) {
+    drawStudyTape(ctx, tape);
   }
 
   ctx.restore();

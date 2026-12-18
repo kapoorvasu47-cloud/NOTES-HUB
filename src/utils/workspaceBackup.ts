@@ -98,6 +98,7 @@ export function parseWorkspaceBackup(rawJson: string): {
         images: Array.isArray(p.images) ? p.images : [],
         stickyNotes: Array.isArray(p.stickyNotes) ? p.stickyNotes : [],
         stickers: Array.isArray(p.stickers) ? p.stickers : [],
+        studyTapes: Array.isArray(p.studyTapes) ? p.studyTapes : [],
       })),
     }));
 

@@ -28,7 +28,7 @@ test('computeNeatTextPlacement guarantees legible minimum size even for small ha
 
   const largeBounds = { x: 80, y: 120, width: 280, height: 48 };
   const placedLarge = computeNeatTextPlacement(largeBounds, 1, 'caveat');
-  assert.ok(placedLarge.fontSize >= 32 && placedLarge.fontSize <= 54);
+  assert.ok(placedLarge.fontSize >= 36 && placedLarge.fontSize <= 60);
 });
 
 test('clampTextFontSize keeps sizes within usable bounds', () => {

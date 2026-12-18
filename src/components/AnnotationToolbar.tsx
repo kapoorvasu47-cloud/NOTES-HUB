@@ -3,13 +3,17 @@ import {
   Bookmark,
   ChevronDown,
   Eraser,
+  EyeOff,
   FilePlus2,
+  GraduationCap,
   Hand,
   ImagePlus,
   Lasso,
+  Mic,
   MoreHorizontal,
   PanelLeft,
   Pen,
+  Ruler,
   Search,
   Shapes,
   Sparkles,
@@ -48,10 +52,14 @@ interface AnnotationToolbarProps {
   isBookmarked: boolean;
   sidebarOpen: boolean;
   moreMenuOpen: boolean;
+  rulerOpen: boolean;
+  audioBarOpen: boolean;
+  jeeActive?: boolean;
   recentStickerIds: string[];
   onSelectTool: (tool: ToolType) => void;
   onChangeLaserMode: (mode: LaserMode) => void;
   onPickSticker: (entry: StickerCatalogEntry) => void;
+  onOpenJeeModal: () => void;
   onChangeSmoothingLevel: (level: SmoothingLevel) => void;
   onToggleHoldToShape: () => void;
   onToggleScratchOutToErase: () => void;
@@ -62,6 +70,8 @@ interface AnnotationToolbarProps {
   onToggleBookmark: () => void;
   onToggleSidebar: () => void;
   onToggleSearch: () => void;
+  onToggleRuler: () => void;
+  onToggleAudioBar: () => void;
   onAddPage: () => void;
   onInsertImage: () => void;
   onExportPdf: () => void;
@@ -83,10 +93,14 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
   isBookmarked,
   sidebarOpen,
   moreMenuOpen,
+  rulerOpen,
+  audioBarOpen,
+  jeeActive = false,
   recentStickerIds,
   onSelectTool,
   onChangeLaserMode,
   onPickSticker,
+  onOpenJeeModal,
   onChangeSmoothingLevel,
   onToggleHoldToShape,
   onToggleScratchOutToErase,
@@ -97,6 +111,8 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
   onToggleBookmark,
   onToggleSidebar,
   onToggleSearch,
+  onToggleRuler,
+  onToggleAudioBar,
   onAddPage,
   onInsertImage,
   onExportPdf,
@@ -111,33 +127,43 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
     activeTool === 'pen' || activeTool === 'fountain' || activeTool === 'highlighter';
 
   const toolBtnClass = (isActive: boolean) =>
-    `h-7 w-7 sm:h-8 sm:w-8 rounded-lg inline-flex items-center justify-center transition-colors shrink-0 ${
+    `h-8 w-8 sm:h-9 sm:w-9 rounded-lg inline-flex items-center justify-center transition-colors shrink-0 select-none relative ${
       isActive
         ? isNavy
-          ? 'bg-[#DCE6F5] text-[#162C54] shadow-sm'
-          : 'bg-slate-900 text-white shadow-sm'
+          ? 'bg-[#2563EB] text-white'
+          : 'bg-slate-900 text-white'
         : isNavy
-          ? 'text-blue-100 hover:bg-white/12'
-          : 'text-slate-700 hover:bg-black/8'
+          ? 'text-slate-300 hover:bg-white/[0.08] hover:text-white'
+          : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
     }`;
 
-  const iconBtnClass = () =>
-    `h-7 w-7 sm:h-8 sm:w-8 rounded-lg inline-flex items-center justify-center transition-colors shrink-0 ${
-      isNavy ? 'text-blue-100 hover:bg-white/12' : 'text-slate-700 hover:bg-black/8'
+  const iconBtnClass = (isActive = false) =>
+    `h-8 w-8 sm:h-9 sm:w-9 rounded-lg inline-flex items-center justify-center transition-colors shrink-0 select-none ${
+      isActive
+        ? isNavy
+          ? 'bg-white/[0.14] text-white'
+          : 'bg-slate-200 text-slate-900'
+        : isNavy
+          ? 'text-slate-300 hover:bg-white/[0.08] hover:text-white'
+          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
     }`;
+
+  const dividerClass = `w-px h-5 mx-0.5 shrink-0 ${
+    isNavy ? 'bg-white/[0.1]' : 'bg-slate-300/80'
+  }`;
 
   return (
     <div
       role="toolbar"
       aria-label="Annotation tools"
-      className={`h-11 px-1.5 sm:px-3 flex items-center justify-between gap-1 sm:gap-2 select-none shrink-0 relative z-30 ${
+      className={`h-12 px-2.5 sm:px-4 flex items-center justify-between gap-1.5 sm:gap-3 select-none shrink-0 relative z-30 ${
         isNavy
-          ? 'bg-[#1D396C] text-white border-b border-black/25'
-          : 'bg-[#F3F4F6] text-slate-800 border-b border-slate-300'
+          ? 'bg-[#161B24] text-slate-100 border-b border-white/[0.08]'
+          : 'bg-white text-slate-800 border-b border-slate-200'
       }`}
     >
-      {/* Left: Sidebar, Search, Neat Ink, Bookmark */}
-      <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+      {/* Left: Sidebar, Search, Writing Settings, Bookmark */}
+      <div className="flex items-center gap-1 shrink-0">
         <button
           type="button"
           onClick={onToggleSidebar}
@@ -146,7 +172,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
           title="Thumbnails"
           className={toolBtnClass(sidebarOpen)}
         >
-          <PanelLeft className="w-4 h-4" />
+          <PanelLeft className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
         </button>
 
         <button
@@ -156,10 +182,10 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
           title="Search"
           className={iconBtnClass()}
         >
-          <Search className="w-4 h-4" />
+          <Search className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
         </button>
 
-        {/* Neat Ink & Handwriting Popover */}
+        {/* Writing Engine & Font Settings Popover */}
         <div className="relative">
           <button
             type="button"
@@ -167,10 +193,10 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
             onClick={() => setOpenMenu((prev) => (prev === 'neat' ? null : 'neat'))}
             aria-label="Neat handwriting and auto-font options"
             aria-expanded={openMenu === 'neat'}
-            title="Neat Writing & Auto Font"
-            className={toolBtnClass(neatWritingMode !== 'off' && openMenu === 'neat')}
+            title="Handwriting Smoothing & Font Settings"
+            className={toolBtnClass(openMenu === 'neat' || neatWritingMode === 'font')}
           >
-            <Wand2 className={`w-4 h-4 ${isConvertingHandwriting ? 'animate-pulse text-amber-300' : ''}`} />
+            <Wand2 className={`w-4 h-4 sm:w-[18px] sm:h-[18px] ${isConvertingHandwriting ? 'animate-pulse text-amber-300' : ''}`} />
           </button>
 
           {openMenu === 'neat' && (
@@ -180,7 +206,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
             >
               <div>
                 <div className="text-[11px] font-semibold text-slate-600 mb-1.5">
-                  While Writing With Pen
+                  While Writing With Pen (New Ink Only)
                 </div>
                 <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-lg">
                   {(
@@ -307,13 +333,19 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
           className={iconBtnClass()}
         >
           <Bookmark
-            className={`w-4 h-4 ${isBookmarked ? 'fill-amber-400 text-amber-400' : ''}`}
+            className={`w-4 h-4 sm:w-[18px] sm:h-[18px] ${isBookmarked ? 'fill-amber-400 text-amber-400' : ''}`}
           />
         </button>
       </div>
 
-      {/* Center: Clean Goodnotes Icon Tool Strip */}
-      <div className="flex items-center gap-0.5 sm:gap-1.5 min-w-0 flex-1 justify-start sm:justify-center overflow-x-auto no-scrollbar py-0.5 px-0.5">
+      {/* Center: Studio Precision Tool Strip */}
+      <div
+        className={`flex items-center gap-0.5 sm:gap-1 min-w-0 flex-1 justify-start sm:justify-center overflow-x-auto no-scrollbar px-1.5 py-1 rounded-xl mx-1 ${
+          isNavy
+            ? 'bg-[#0F131A]/85 border border-white/[0.07]'
+            : 'bg-slate-100/90 border border-slate-200/80'
+        }`}
+      >
         <button
           type="button"
           onClick={() => {
@@ -322,10 +354,10 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
           }}
           aria-label="Lasso select"
           aria-pressed={activeTool === 'lasso'}
-          title="Lasso Select"
+          title="Lasso Select (Circle area to convert or edit)"
           className={toolBtnClass(activeTool === 'lasso')}
         >
-          <Lasso className="w-4 h-4" />
+          <Lasso className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
         </button>
 
         <button
@@ -339,7 +371,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
           title="Pen / Fountain / Highlighter"
           className={toolBtnClass(isPenGroupActive)}
         >
-          <Pen className="w-4 h-4" />
+          <Pen className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
         </button>
 
         <button
@@ -353,7 +385,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
           title="Eraser"
           className={toolBtnClass(activeTool === 'eraser')}
         >
-          <Eraser className="w-4 h-4" />
+          <Eraser className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
         </button>
 
         <button
@@ -367,7 +399,24 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
           title="Text"
           className={toolBtnClass(activeTool === 'text')}
         >
-          <Type className="w-4 h-4" />
+          <Type className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+        </button>
+
+        <div className={dividerClass} />
+
+        <button
+          type="button"
+          data-testid="study-tape-tool-btn"
+          onClick={() => {
+            onSelectTool('tape');
+            setOpenMenu(null);
+          }}
+          aria-label="Study tape mask"
+          aria-pressed={activeTool === 'tape'}
+          title="Study Tape: Cover answers or formulas, then tap to peek (M)"
+          className={toolBtnClass(activeTool === 'tape')}
+        >
+          <EyeOff className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
         </button>
 
         {/* Stickers Tool + Popover */}
@@ -385,7 +434,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
             title="Stickers"
             className={toolBtnClass(activeTool === 'sticker' || openMenu === 'stickers')}
           >
-            <Sticker className="w-4 h-4" />
+            <Sticker className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
           </button>
 
           {openMenu === 'stickers' && (
@@ -411,7 +460,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
           title="Image"
           className={iconBtnClass()}
         >
-          <ImagePlus className="w-4 h-4" />
+          <ImagePlus className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
         </button>
 
         <button
@@ -425,7 +474,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
           title="Shapes"
           className={toolBtnClass(activeTool === 'shape')}
         >
-          <Shapes className="w-4 h-4" />
+          <Shapes className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
         </button>
 
         <button
@@ -440,8 +489,10 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
           title="Sticky Notes"
           className={toolBtnClass(activeTool === 'sticky-note')}
         >
-          <StickyNote className="w-4 h-4" />
+          <StickyNote className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
         </button>
+
+        <div className={dividerClass} />
 
         {/* Laser Pointer + Dot/Line Popover */}
         <div className="relative">
@@ -460,25 +511,25 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
             aria-pressed={activeTool === 'laser'}
             aria-expanded={openMenu === 'laser'}
             title="Laser Pointer (Dot / Line)"
-            className={`h-8 px-1.5 rounded-lg inline-flex items-center gap-0.5 transition-colors shrink-0 ${
+            className={`h-8 sm:h-9 px-2 rounded-lg inline-flex items-center gap-1 transition-colors shrink-0 ${
               activeTool === 'laser'
                 ? isNavy
-                  ? 'bg-[#DCE6F5] text-[#162C54] shadow-sm'
-                  : 'bg-slate-900 text-white shadow-sm'
+                  ? 'bg-[#2563EB] text-white'
+                  : 'bg-slate-900 text-white'
                 : isNavy
-                  ? 'text-blue-100 hover:bg-white/12'
-                  : 'text-slate-700 hover:bg-black/8'
+                  ? 'text-slate-300 hover:bg-white/[0.08] hover:text-white'
+                  : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
             }`}
           >
-            <Sparkles className="w-4 h-4" />
-            <ChevronDown className="w-3 h-3 opacity-80" />
+            <Sparkles className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+            <ChevronDown className="w-3 h-3 opacity-75" />
           </button>
 
           {openMenu === 'laser' && (
             <div
               data-testid="laser-mode-popover"
               onClick={(e) => e.stopPropagation()}
-              className="fixed mt-2 w-56 rounded-2xl bg-[#272729] text-slate-100 border border-white/12 shadow-[0_20px_50px_rgba(0,0,0,0.6)] p-3 z-50 space-y-2.5"
+              className="fixed mt-2 w-56 rounded-xl bg-[#1D212B] text-slate-100 border border-white/12 shadow-2xl p-3 z-50 space-y-2.5"
               style={{ transform: 'translateX(-42%)' }}
             >
               <div className="text-xs font-semibold text-white">Laser Pointer</div>
@@ -491,9 +542,9 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
                     onSelectTool('laser');
                     setOpenMenu(null);
                   }}
-                  className={`py-3 rounded-xl flex flex-col items-center gap-1.5 text-xs transition-colors ${
+                  className={`py-3 rounded-lg flex flex-col items-center gap-1.5 text-xs transition-colors ${
                     laserMode === 'dot'
-                      ? 'bg-[#3A3A3E] text-white ring-1 ring-white/20'
+                      ? 'bg-[#303746] text-white ring-1 ring-white/20'
                       : 'bg-white/5 text-slate-300 hover:bg-white/10'
                   }`}
                 >
@@ -508,9 +559,9 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
                     onSelectTool('laser');
                     setOpenMenu(null);
                   }}
-                  className={`py-3 rounded-xl flex flex-col items-center gap-1.5 text-xs transition-colors ${
+                  className={`py-3 rounded-lg flex flex-col items-center gap-1.5 text-xs transition-colors ${
                     laserMode === 'line'
-                      ? 'bg-[#3A3A3E] text-white ring-1 ring-white/20'
+                      ? 'bg-[#303746] text-white ring-1 ring-white/20'
                       : 'bg-white/5 text-slate-300 hover:bg-white/10'
                   }`}
                 >
@@ -541,12 +592,62 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
           title="Pan / Scroll"
           className={toolBtnClass(activeTool === 'pan')}
         >
-          <Hand className="w-4 h-4" />
+          <Hand className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
         </button>
       </div>
 
-      {/* Right: Add Page, Export/Share, More Options */}
+      {/* Right: Studio Pro Utilities (Ruler, Audio Notes) + Document Actions */}
       <div className="flex items-center gap-1 shrink-0">
+        <button
+          type="button"
+          data-testid="ruler-toggle-btn"
+          onClick={onToggleRuler}
+          aria-label="Toggle precision ruler"
+          aria-pressed={rulerOpen}
+          title="Ruler: Drag to move or rotate, and draw straight lines along the top edge"
+          className={toolBtnClass(rulerOpen)}
+        >
+          <Ruler className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+        </button>
+
+        <button
+          type="button"
+          data-testid="audio-notes-toggle-btn"
+          onClick={onToggleAudioBar}
+          aria-label="Toggle notebook voice audio recorder"
+          aria-pressed={audioBarOpen}
+          title="Voice Notes: Record class or revision audio linked to this page"
+          className={toolBtnClass(audioBarOpen)}
+        >
+          <Mic className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+        </button>
+
+        <button
+          type="button"
+          data-testid="jee-prep-btn"
+          onClick={() => {
+            setOpenMenu(null);
+            onOpenJeeModal();
+          }}
+          aria-label="Open JEE Mains study suite"
+          aria-pressed={jeeActive}
+          title="JEE Mains: 3h mock timer, +4/-1 score tracker, high-yield formulas & OMR"
+          className={`h-8 sm:h-9 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold transition-colors shrink-0 whitespace-nowrap select-none ${
+            jeeActive
+              ? isNavy
+                ? 'bg-[#2563EB] text-white'
+                : 'bg-slate-900 text-white'
+              : isNavy
+                ? 'text-slate-200 bg-white/[0.06] hover:bg-white/[0.12] hover:text-white'
+                : 'text-slate-700 bg-slate-100 hover:bg-slate-200 hover:text-slate-900'
+          }`}
+        >
+          <GraduationCap className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+          <span>JEE</span>
+        </button>
+
+        <div className={dividerClass} />
+
         <button
           type="button"
           onClick={onAddPage}
@@ -554,7 +655,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
           title="Add Page"
           className={iconBtnClass()}
         >
-          <FilePlus2 className="w-4 h-4" />
+          <FilePlus2 className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
         </button>
 
         <div className="relative">
@@ -563,13 +664,13 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
             onClick={() => setOpenMenu((prev) => (prev === 'export' ? null : 'export'))}
             aria-label="Export document"
             title="Share / Export"
-            className={iconBtnClass()}
+            className={iconBtnClass(openMenu === 'export')}
           >
-            <Upload className="w-4 h-4" />
+            <Upload className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
           </button>
 
           {openMenu === 'export' && (
-            <div className="absolute right-0 mt-1.5 w-48 bg-[#252527] text-slate-100 border border-white/12 rounded-xl shadow-2xl py-1.5 z-50">
+            <div className="absolute right-0 mt-2 w-48 bg-[#1D212B] text-slate-100 border border-white/12 rounded-xl shadow-2xl py-1.5 z-50">
               <button
                 type="button"
                 onClick={() => {
@@ -605,7 +706,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = React.memo(({
           title="More Options"
           className={toolBtnClass(moreMenuOpen)}
         >
-          <MoreHorizontal className="w-4 h-4" />
+          <MoreHorizontal className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
         </button>
       </div>
     </div>

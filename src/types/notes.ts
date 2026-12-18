@@ -8,6 +8,7 @@ export type ToolType =
   | 'text'
   | 'sticker'
   | 'sticky-note'
+  | 'tape'
   | 'image'
   | 'laser'
   | 'pan';
@@ -145,6 +146,34 @@ export interface StickerItem {
   color?: string;
 }
 
+export interface StudyTapeItem {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color: string;
+  revealed?: boolean;
+}
+
+export interface AudioMarker {
+  id: string;
+  pageId: string;
+  pageNumber: number;
+  timestampMs: number;
+  label: string;
+}
+
+export interface NotebookAudioClip {
+  id: string;
+  notebookId: string;
+  title: string;
+  createdAt: number;
+  durationMs: number;
+  mimeType: string;
+  markers: AudioMarker[];
+}
+
 export interface PageData {
   id: string;
   width: number;
@@ -165,6 +194,7 @@ export interface PageData {
   images: ImageItem[];
   stickyNotes?: StickyNoteItem[];
   stickers?: StickerItem[];
+  studyTapes?: StudyTapeItem[];
 }
 
 export interface FolderItem {
@@ -207,6 +237,7 @@ export interface SelectionState {
   imageIds: string[];
   stickyNoteIds?: string[];
   stickerIds?: string[];
+  studyTapeIds?: string[];
   bounds: BoundingBox;
 }
 

@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   Eraser,
+  Eye,
+  EyeOff,
   Feather,
   GripHorizontal,
   GripVertical,
@@ -13,8 +15,16 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import type { EraserMode, ShapeKind, ToolType } from '../types/notes';
+import type {
+  EraserMode,
+  HandwritingFontId,
+  NeatWritingMode,
+  ShapeKind,
+  ToolType,
+} from '../types/notes';
+import { HANDWRITING_FONTS, getHandwritingFontOption } from '../utils/handwritingFonts';
 import { STICKY_NOTE_COLORS } from '../utils/stickyNotes';
+import { STUDY_TAPE_COLORS } from '../utils/studyTape';
 import {
   MAX_THICKNESS,
   MIN_THICKNESS,
@@ -43,11 +53,16 @@ interface FloatingToolDockProps {
   eraserMode: EraserMode;
   eraserAutoDeselect: boolean;
   activeStickyColor: string;
+  activeTapeColor: string;
+  neatWritingMode: NeatWritingMode;
+  handwritingFont: HandwritingFontId;
+  isConvertingHandwriting: boolean;
   penColor: string;
   strokeWidth: number;
   highlighterWidth: number;
   eraserRadius: number;
   hasContentOnPage: boolean;
+  hasStudyTapesOnPage: boolean;
   onPositionChange: (next: ToolDockPosition) => void;
   onSelectTool: (tool: ToolType) => void;
   onSelectShapeKind: (kind: ShapeKind) => void;
@@ -57,6 +72,10 @@ interface FloatingToolDockProps {
   onToggleEraserAutoDeselect: () => void;
   onSelectStickyColor: (color: string) => void;
   onCreateQuickStickyNote?: (color: string) => void;
+  onSelectTapeColor: (color: string) => void;
+  onToggleAllStudyTapes: (revealed: boolean) => void;
+  onToggleWriteToFont: () => void;
+  onChangeHandwritingFont: (font: HandwritingFontId) => void;
   onSelectColor: (color: string) => void;
   onSelectWidth: (width: number) => void;
   onSelectHighlighterWidth: (width: number) => void;
@@ -111,11 +130,16 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
   eraserMode,
   eraserAutoDeselect,
   activeStickyColor,
+  activeTapeColor,
+  neatWritingMode,
+  handwritingFont,
+  isConvertingHandwriting,
   penColor,
   strokeWidth,
   highlighterWidth,
   eraserRadius,
   hasContentOnPage,
+  hasStudyTapesOnPage,
   onPositionChange,
   onSelectTool,
   onSelectShapeKind,
@@ -125,6 +149,10 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
   onToggleEraserAutoDeselect,
   onSelectStickyColor,
   onCreateQuickStickyNote,
+  onSelectTapeColor,
+  onToggleAllStudyTapes,
+  onToggleWriteToFont,
+  onChangeHandwritingFont,
   onSelectColor,
   onSelectWidth,
   onSelectHighlighterWidth,
@@ -134,7 +162,7 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
   const dockRef = useRef<HTMLDivElement | null>(null);
   const [draggingCoords, setDraggingCoords] = useState<{ x: number; y: number } | null>(null);
   const [snapPreviewEdge, setSnapPreviewEdge] = useState<DockEdge | null>(null);
-  const [popover, setPopover] = useState<'shapes' | 'eraser' | 'thickness' | null>(null);
+  const [popover, setPopover] = useState<'shapes' | 'eraser' | 'thickness' | 'font' | null>(null);
   const [, setMeasureTick] = useState(0);
   const [bounds, setBounds] = useState<DockBounds>({
     width: 1200,
@@ -151,6 +179,8 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
     lastY: number;
     moved: boolean;
   } | null>(null);
+  const dragRafRef = useRef<number | null>(null);
+  const pendingDragPointRef = useRef<{ clientX: number; clientY: number } | null>(null);
 
   useEffect(() => {
     const updateBounds = () => {
@@ -173,6 +203,12 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
     ro.observe(el);
     return () => ro.disconnect();
   }, [workspaceRef, sidebarOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (dragRafRef.current !== null) cancelAnimationFrame(dragRafRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     setMeasureTick((t) => t + 1);
@@ -214,43 +250,56 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
   };
 
   const handleGripPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const meta = dragMetaRef.current;
-    const wsRect = workspaceRef.current?.getBoundingClientRect();
-    if (!meta || !wsRect) return;
+    if (!dragMetaRef.current) return;
+    pendingDragPointRef.current = { clientX: e.clientX, clientY: e.clientY };
+    if (dragRafRef.current !== null) return;
 
-    const rawX = e.clientX - wsRect.left - meta.offsetX;
-    const rawY = e.clientY - wsRect.top - meta.offsetY;
-    const clamped = clampDockCoordinates(
-      rawX,
-      rawY,
-      measuredSize.width,
-      measuredSize.height,
-      bounds
-    );
+    dragRafRef.current = requestAnimationFrame(() => {
+      dragRafRef.current = null;
+      const meta = dragMetaRef.current;
+      const pt = pendingDragPointRef.current;
+      const wsRect = workspaceRef.current?.getBoundingClientRect();
+      if (!meta || !pt || !wsRect) return;
 
-    if (Math.hypot(clamped.x - meta.lastX, clamped.y - meta.lastY) > 2) {
-      meta.moved = true;
-    }
-    meta.lastX = clamped.x;
-    meta.lastY = clamped.y;
-    setDraggingCoords(clamped);
+      const rawX = pt.clientX - wsRect.left - meta.offsetX;
+      const rawY = pt.clientY - wsRect.top - meta.offsetY;
+      const clamped = clampDockCoordinates(
+        rawX,
+        rawY,
+        measuredSize.width,
+        measuredSize.height,
+        bounds
+      );
 
-    const pointerWsX = e.clientX - wsRect.left;
-    const pointerWsY = e.clientY - wsRect.top;
-    const preview = resolveDockPlacement(
-      pointerWsX,
-      pointerWsY,
-      VERT_SIZE,
-      HORIZ_SIZE,
-      bounds,
-      position.orientation
-    );
-    setSnapPreviewEdge(preview.edge === 'float' ? null : preview.edge);
+      if (Math.hypot(clamped.x - meta.lastX, clamped.y - meta.lastY) > 2) {
+        meta.moved = true;
+      }
+      meta.lastX = clamped.x;
+      meta.lastY = clamped.y;
+      setDraggingCoords(clamped);
+
+      const pointerWsX = pt.clientX - wsRect.left;
+      const pointerWsY = pt.clientY - wsRect.top;
+      const preview = resolveDockPlacement(
+        pointerWsX,
+        pointerWsY,
+        VERT_SIZE,
+        HORIZ_SIZE,
+        bounds,
+        position.orientation
+      );
+      setSnapPreviewEdge(preview.edge === 'float' ? null : preview.edge);
+    });
   };
 
   const handleGripPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const meta = dragMetaRef.current;
     const wsRect = workspaceRef.current?.getBoundingClientRect();
+    if (dragRafRef.current !== null) {
+      cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    pendingDragPointRef.current = null;
     if (!meta) return;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
@@ -297,8 +346,11 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
   const isEraser = activeTool === 'eraser';
   const isShape = activeTool === 'shape';
   const isSticky = activeTool === 'sticky-note';
+  const isTape = activeTool === 'tape';
   const isHighlighter = activeTool === 'highlighter';
   const isPenLike = activeTool === 'pen' || activeTool === 'fountain';
+  const isWriteToFontOn = neatWritingMode === 'font';
+  const activeFontOpt = getHandwritingFontOption(handwritingFont);
   const isCustomColor = !DOCK_COLORS.some(
     (c) => c.value.toLowerCase() === penColor.toLowerCase()
   );
@@ -566,21 +618,55 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
         </div>
       )}
 
-      {/* Movable Contextual Tool Dock (#222224 Goodnotes pill) */}
+      {popover === 'font' && (
+        <div
+          data-testid="dock-font-popover"
+          style={popoverStyle}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute z-40 w-60 rounded-2xl bg-[#1A1D24] text-slate-100 border border-white/12 shadow-2xl p-2.5 space-y-1.5"
+        >
+          <div className="px-1.5 pt-0.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            Font for New Handwriting
+          </div>
+          {HANDWRITING_FONTS.map((font) => (
+            <button
+              key={font.id}
+              type="button"
+              onClick={() => {
+                onChangeHandwritingFont(font.id);
+                setPopover(null);
+              }}
+              className={`w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between transition-colors ${
+                handwritingFont === font.id
+                  ? 'bg-[#2563EB] text-white'
+                  : 'bg-white/[0.04] text-slate-200 hover:bg-white/[0.1]'
+              }`}
+            >
+              <span className="text-[11px] font-medium">{font.label}</span>
+              <span className="text-sm opacity-90" style={{ fontFamily: font.cssFamily }}>
+                Aa Bb
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Movable Matte Contextual Tool Dock */}
       <div
         ref={dockRef}
         data-testid="floating-tool-dock"
         data-dock-edge={position.edge}
         data-dock-orientation={position.orientation}
         style={{
-          left: `${resolvedCoords.x}px`,
-          top: `${resolvedCoords.y}px`,
+          left: 0,
+          top: 0,
+          transform: `translate3d(${Math.round(resolvedCoords.x)}px, ${Math.round(resolvedCoords.y)}px, 0)`,
         }}
-        className={`absolute z-30 flex items-center gap-1.5 p-1.5 rounded-[22px] bg-[#222224] text-white border border-white/12 shadow-[0_14px_34px_rgba(0,0,0,0.48)] select-none ${
+        className={`absolute z-30 flex items-center gap-1.5 p-1.5 rounded-2xl bg-[#171A21]/95 backdrop-blur-md text-white border border-white/[0.1] shadow-[0_12px_32px_rgba(0,0,0,0.44)] select-none will-change-transform ${
           isHorizontal
             ? 'flex-row max-w-[calc(100%-28px)] overflow-x-auto no-scrollbar'
             : 'flex-col max-h-[calc(100%-28px)] overflow-y-auto no-scrollbar'
-        } ${draggingCoords ? 'ring-2 ring-cyan-400/60 scale-[1.02]' : 'transition-[left,top] duration-150 ease-out'}`}
+        } ${draggingCoords ? 'ring-2 ring-blue-400/60' : 'transition-transform duration-150 ease-out'}`}
       >
         {/* Drag Grip */}
         <div
@@ -700,6 +786,43 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
             {renderSizeControls()}
             {divider}
             {renderColorSwatches()}
+
+            {isPenLike && (
+              <>
+                {divider}
+                <button
+                  type="button"
+                  data-testid="dock-write-to-font-btn"
+                  onClick={onToggleWriteToFont}
+                  aria-label="Write to beautiful font mode (converts only new handwriting)"
+                  aria-pressed={isWriteToFontOn}
+                  title={
+                    isWriteToFontOn
+                      ? `Write → Font ON (${activeFontOpt.label}): New writing converts automatically`
+                      : 'Write → Beautiful Font: Click to convert new handwriting as you write'
+                  }
+                  className={`w-8 h-7 rounded-lg text-[11px] font-bold inline-flex items-center justify-center shrink-0 transition-colors ${
+                    isWriteToFontOn
+                      ? 'bg-[#2563EB] text-white ring-1 ring-blue-300/40'
+                      : 'bg-white/[0.06] text-slate-300 hover:bg-white/[0.14] hover:text-white'
+                  } ${isConvertingHandwriting ? 'animate-pulse' : ''}`}
+                >
+                  Aa
+                </button>
+                <button
+                  type="button"
+                  data-testid="dock-font-picker-btn"
+                  onClick={() => setPopover((p) => (p === 'font' ? null : 'font'))}
+                  aria-label="Choose handwriting font style"
+                  title={`Font style: ${activeFontOpt.label}`}
+                  className={`w-7 h-5 rounded-md inline-flex items-center justify-center text-slate-400 hover:bg-white/10 hover:text-white shrink-0 ${
+                    popover === 'font' ? 'bg-white/15 text-white' : ''
+                  }`}
+                >
+                  <ChevronDown className="w-3 h-3" />
+                </button>
+              </>
+            )}
           </>
         )}
 
@@ -812,8 +935,58 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
           </>
         )}
 
+        {/* STUDY TAPE ACTIVE RECALL DOCK */}
+        {isTape && (
+          <>
+            {STUDY_TAPE_COLORS.map((swatch) => {
+              const selected = activeTapeColor.toLowerCase() === swatch.hex.toLowerCase();
+              return (
+                <button
+                  key={swatch.id}
+                  type="button"
+                  onClick={() => onSelectTapeColor(swatch.hex)}
+                  aria-label={`Study tape color ${swatch.label}`}
+                  title={swatch.label}
+                  className={`w-7 h-7 rounded-lg inline-flex items-center justify-center transition-transform shrink-0 ${
+                    selected ? 'ring-2 ring-white scale-105' : 'hover:scale-105'
+                  }`}
+                >
+                  <span
+                    className="w-5 h-3.5 rounded-sm border border-white/25 block"
+                    style={{ backgroundColor: swatch.hex }}
+                  />
+                </button>
+              );
+            })}
+
+            {divider}
+
+            <button
+              type="button"
+              disabled={!hasStudyTapesOnPage}
+              onClick={() => onToggleAllStudyTapes(true)}
+              aria-label="Reveal all study tapes on page"
+              title="Peek All Study Tapes"
+              className="w-8 h-7 rounded-lg inline-flex items-center justify-center text-slate-200 hover:bg-white/12 disabled:opacity-35 shrink-0"
+            >
+              <Eye className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              disabled={!hasStudyTapesOnPage}
+              onClick={() => onToggleAllStudyTapes(false)}
+              aria-label="Cover all study tapes on page"
+              title="Cover All Study Tapes"
+              className="w-8 h-7 rounded-lg inline-flex items-center justify-center text-slate-200 hover:bg-white/12 disabled:opacity-35 shrink-0"
+            >
+              <EyeOff className="w-3.5 h-3.5" />
+            </button>
+          </>
+        )}
+
         {/* OTHER TOOLS (Text / Pan / Lasso / Laser / Sticker): compact color swatches */}
-        {!isEraser && !isPenLike && !isHighlighter && !isShape && !isSticky && renderColorSwatches()}
+        {!isEraser && !isPenLike && !isHighlighter && !isShape && !isSticky && !isTape && renderColorSwatches()}
       </div>
     </>
   );

@@ -3,6 +3,7 @@ import type {
   FolderItem,
   HandwritingFontId,
   NeatWritingMode,
+  NotebookAudioClip,
   NotebookDocument,
   PageData,
   PageOrientation,
@@ -10,14 +11,16 @@ import type {
   PaperTone,
   WorkspaceTheme,
 } from '../types/notes';
+import type { StoredAudioClipRecord } from './audioStorage';
 import { createId, createSamplePdfBytes } from './inkGeometry';
 import { getPaperDimensions, resolvePaperTone } from './templates';
 
 const DB_NAME = 'noteink_studio_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_NOTEBOOKS = 'notebooks';
 const STORE_PDFS = 'pdfs';
 const STORE_FOLDERS = 'folders';
+const STORE_AUDIO = 'audio_clips';
 
 const WORKSPACE_PREFS_KEY = 'noteink_workspace_prefs_v1';
 
@@ -57,6 +60,9 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE_FOLDERS)) {
         db.createObjectStore(STORE_FOLDERS, { keyPath: 'id' });
       }
+      if (!db.objectStoreNames.contains(STORE_AUDIO)) {
+        db.createObjectStore(STORE_AUDIO, { keyPath: 'id' });
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -72,6 +78,7 @@ function normalizePageDefaults(page: PageData): PageData {
     images: page.images ?? [],
     stickyNotes: page.stickyNotes ?? [],
     stickers: page.stickers ?? [],
+    studyTapes: page.studyTapes ?? [],
   };
 }
 
@@ -188,6 +195,48 @@ export async function getPdfBytes(id: string): Promise<Uint8Array | null> {
   });
 }
 
+export async function listAudioClipsForNotebook(
+  notebookId: string
+): Promise<StoredAudioClipRecord[]> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_AUDIO, 'readonly');
+    const store = tx.objectStore(STORE_AUDIO);
+    const req = store.getAll();
+    req.onsuccess = () => {
+      const all = (req.result as Array<{ id: string; clip: NotebookAudioClip; blob: Blob }>) || [];
+      const matching = all
+        .filter((r) => r.clip?.notebookId === notebookId)
+        .map((r) => ({ clip: r.clip, blob: r.blob }))
+        .sort((a, b) => b.clip.createdAt - a.clip.createdAt);
+      resolve(matching);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function saveAudioClipRecord(record: StoredAudioClipRecord): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_AUDIO, 'readwrite');
+    const store = tx.objectStore(STORE_AUDIO);
+    store.put({ id: record.clip.id, clip: record.clip, blob: record.blob });
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function deleteAudioClipRecord(id: string): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_AUDIO, 'readwrite');
+    const store = tx.objectStore(STORE_AUDIO);
+    store.delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 export function loadWorkspacePrefs(): WorkspacePrefs | null {
   try {
     const raw = localStorage.getItem(WORKSPACE_PREFS_KEY);
@@ -224,6 +273,7 @@ export function createBlankPage(
     images: [],
     stickyNotes: [],
     stickers: [],
+    studyTapes: [],
   };
 }
 
@@ -249,6 +299,7 @@ export function createCoverPage(
     images: [],
     stickyNotes: [],
     stickers: [],
+    studyTapes: [],
   };
 }
 

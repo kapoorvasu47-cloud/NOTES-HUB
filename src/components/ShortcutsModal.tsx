@@ -15,6 +15,7 @@ const TOOL_SHORTCUTS = [
   { keys: 'T', label: 'Text Box' },
   { keys: 'S', label: 'Shapes Tool' },
   { keys: 'N', label: 'Sticky Note' },
+  { keys: 'M', label: 'Study Tape Mask' },
   { keys: 'R', label: 'Laser Pointer' },
   { keys: 'V', label: 'Pan / Hand Mode' },
 ];

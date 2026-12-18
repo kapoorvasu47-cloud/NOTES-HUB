@@ -32,6 +32,10 @@ export function clonePageForCopy(page: PageData): PageData {
       ...st,
       id: createId('sticker'),
     })),
+    studyTapes: (page.studyTapes ?? []).map((tp) => ({
+      ...tp,
+      id: createId('tape'),
+    })),
   };
 }
 
@@ -95,6 +99,7 @@ export function rotatePage90(page: PageData, direction: 'cw' | 'ccw' = 'cw'): Pa
     images: page.images.map(rotateRect),
     stickyNotes: (page.stickyNotes ?? []).map(rotateRect),
     stickers: (page.stickers ?? []).map(rotateRect),
+    studyTapes: (page.studyTapes ?? []).map(rotateRect),
   };
 }
 

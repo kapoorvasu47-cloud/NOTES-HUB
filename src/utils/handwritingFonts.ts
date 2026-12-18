@@ -47,8 +47,8 @@ export const HANDWRITING_FONTS: HandwritingFontOption[] = [
 ];
 
 export const DEFAULT_HANDWRITING_FONT: HandwritingFontId = 'kalam';
-export const DEFAULT_TEXT_SIZE = 24;
-export const MIN_READABLE_FONT_SIZE = 22;
+export const DEFAULT_TEXT_SIZE = 26;
+export const MIN_READABLE_FONT_SIZE = 26;
 export const MAX_TEXT_SIZE = 64;
 export const MIN_TEXT_SIZE = 14;
 
@@ -69,8 +69,8 @@ export function clampTextFontSize(size: number): number {
 
 /**
  * Computes comfortable, legible placement and font size when converting handwritten
- * strokes into a good handwriting font. Enforces a minimum readable size so small
- * tablet writing never turns into tiny hard-to-read text.
+ * strokes into a good handwriting font. Keeps converted text proportional and crisp
+ * so handwriting never shrinks into tiny, hard-to-read font.
  */
 export function computeNeatTextPlacement(
   bounds: BoundingBox,
@@ -81,11 +81,10 @@ export function computeNeatTextPlacement(
   const rawLineHeight = bounds.height / safeLines;
   const option = getHandwritingFontOption(fontId);
 
-  // Use bounding height proportional to writing size, boosted to stay clearly readable
-  const estimated = rawLineHeight * 0.82 * option.sizeScale;
+  const estimated = rawLineHeight * 1.02 * option.sizeScale;
   const fontSize = Math.max(
     MIN_READABLE_FONT_SIZE,
-    Math.min(54, Math.round(estimated))
+    Math.min(60, Math.round(estimated))
   );
 
   return {

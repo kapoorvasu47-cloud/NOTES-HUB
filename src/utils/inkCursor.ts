@@ -5,13 +5,19 @@ export function buildInkCursorCss(
   color: string,
   strokeWidth: number,
   highlighterWidth: number,
-  zoom: number
+  zoom: number,
+  eraserRadius: number = 16
 ): string | undefined {
   if (tool === 'pan' || tool === 'text' || tool === 'sticker' || tool === 'sticky-note') {
     return undefined;
   }
 
-  const size = 32;
+  // Use 32x32 standard bounding box for pen tools, or scale box for larger eraser circles
+  const rawRadius =
+    tool === 'eraser'
+      ? Math.max(7, Math.min(28, eraserRadius * zoom))
+      : 10;
+  const size = tool === 'eraser' ? Math.max(32, Math.min(64, Math.ceil((rawRadius + 4) * 2))) : 32;
   const c = size / 2;
   let svgInner = '';
 
@@ -29,9 +35,11 @@ export function buildInkCursorCss(
       `<circle cx="${c}" cy="${c}" r="${r.toFixed(1)}" fill="none" stroke="${color}" stroke-width="1.2"/>`,
     ].join('');
   } else if (tool === 'eraser') {
+    const r = (rawRadius).toFixed(1);
     svgInner = [
-      `<circle cx="${c}" cy="${c}" r="7.5" fill="rgba(255,255,255,0.85)" stroke="#334155" stroke-width="1.4"/>`,
-      `<circle cx="${c}" cy="${c}" r="1.4" fill="#64748B"/>`,
+      `<circle cx="${c}" cy="${c}" r="${r}" fill="rgba(255,255,255,0.72)" stroke="rgba(15,23,42,0.85)" stroke-width="1.6"/>`,
+      `<circle cx="${c}" cy="${c}" r="${(rawRadius - 1).toFixed(1)}" fill="none" stroke="#ffffff" stroke-width="1.2"/>`,
+      `<circle cx="${c}" cy="${c}" r="1.5" fill="#334155"/>`,
     ].join('');
   } else if (tool === 'laser') {
     svgInner = [

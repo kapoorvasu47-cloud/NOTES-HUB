@@ -1,5 +1,6 @@
 import type { EraserMode, InkStroke, PageData, StrokePoint } from '../types/notes';
 import { createId, hitTestShape, hitTestStroke } from './inkGeometry';
+import { hitTestStudyTape } from './studyTape';
 
 function dist(a: { x: number; y: number }, b: { x: number; y: number }): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
@@ -115,6 +116,12 @@ export function erasePageAtPoint(
     return !hit;
   });
 
+  const nextStudyTapes = (page.studyTapes ?? []).filter((tape) => {
+    const hit = hitTestStudyTape(tape, x, y, safeRadius);
+    if (hit) changed = true;
+    return !hit;
+  });
+
   if (!changed) {
     return { nextPage: page, changed: false };
   }
@@ -125,6 +132,7 @@ export function erasePageAtPoint(
       ...page,
       strokes: nextStrokes,
       shapes: nextShapes,
+      studyTapes: nextStudyTapes,
     },
   };
 }

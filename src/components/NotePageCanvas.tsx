@@ -12,6 +12,7 @@ import {
   Minus,
   MoreHorizontal,
   Plus,
+  Sparkles,
   Trash2,
   Wand2,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ import type {
   ShapeKind,
   StickerItem,
   StickyNoteItem,
+  StudyTapeItem,
   StrokePoint,
   TextItem,
   ToolType,
@@ -43,6 +45,7 @@ import {
   HANDWRITING_FONTS,
   clampTextFontSize,
   getFontCssFamily,
+  getHandwritingFontOption,
 } from '../utils/handwritingFonts';
 import { buildInkCursorCss } from '../utils/inkCursor';
 import {
@@ -61,6 +64,7 @@ import {
 import { snapValueToGrid } from '../utils/pageOperations';
 import { renderPdfPageToCanvas } from '../utils/pdfEngine';
 import { erasePageAtPoint } from '../utils/precisionErase';
+import { snapPointToRulerEdge, type RulerState } from '../utils/rulerGeometry';
 import { applyScratchOutErase } from '../utils/scratchOutErase';
 import { drawStickerToCanvas } from '../utils/stickers';
 import {
@@ -69,6 +73,13 @@ import {
   STICKY_NOTE_COLORS,
   getStickyNotePalette,
 } from '../utils/stickyNotes';
+import {
+  DEFAULT_STUDY_TAPE_COLOR,
+  getStudyTapePalette,
+  hitTestStudyTape,
+  normalizeStudyTapeRect,
+  toggleStudyTapeReveal,
+} from '../utils/studyTape';
 
 interface NotePageCanvasProps {
   page: PageData;
@@ -82,6 +93,7 @@ interface NotePageCanvasProps {
   eraserAutoDeselect?: boolean;
   laserMode?: LaserMode;
   activeStickyColor?: string;
+  activeTapeColor?: string;
   penColor: string;
   strokeWidth: number;
   highlighterWidth: number;
@@ -92,13 +104,19 @@ interface NotePageCanvasProps {
   neatWritingMode: NeatWritingMode;
   handwritingFont: HandwritingFontId;
   alignObjects: boolean;
+  rulerState?: RulerState;
+  workspaceRef?: React.RefObject<HTMLDivElement | null>;
   pdfBytes: Uint8Array | null;
   selection: SelectionState | null;
   isActivePage: boolean;
   onFocusPage: (pageId: string) => void;
   onUpdatePage: (pageId: string, updater: (prev: PageData) => PageData, recordHistory?: boolean) => void;
   onSetSelection: (sel: SelectionState | null) => void;
-  onConvertStrokesToFont: (pageId: string, strokeIds: string[]) => Promise<void>;
+  onConvertStrokesToFont: (
+    pageId: string,
+    strokeIds: string[],
+    fontOverride?: HandwritingFontId
+  ) => Promise<void>;
   onAutoDeselectEraser?: () => void;
 }
 
@@ -128,6 +146,7 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
   eraserAutoDeselect = false,
   laserMode = 'line',
   activeStickyColor = DEFAULT_STICKY_COLOR,
+  activeTapeColor = DEFAULT_STUDY_TAPE_COLOR,
   penColor,
   strokeWidth,
   highlighterWidth,
@@ -138,6 +157,8 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
   neatWritingMode,
   handwritingFont,
   alignObjects,
+  rulerState,
+  workspaceRef,
   pdfBytes,
   selection,
   isActivePage,
@@ -151,6 +172,25 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const inkCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cursorFollowerRef = useRef<HTMLDivElement | null>(null);
+
+  const updateCursorFollower = useCallback((e: React.PointerEvent<HTMLCanvasElement>, visible: boolean) => {
+    const follower = cursorFollowerRef.current;
+    if (!follower) return;
+    if (!visible) {
+      if (!activeStrokeRef.current && !isErasingRef.current) {
+        follower.style.opacity = '0';
+      }
+      return;
+    }
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const cx = e.clientX - rect.left;
+    const cy = e.clientY - rect.top;
+    follower.style.transform = `translate3d(${cx}px, ${cy}px, 0)`;
+    follower.style.opacity = '1';
+  }, []);
 
   const activeStrokeRef = useRef<InkStroke | null>(null);
   const snappedHeldShapeRef = useRef<ShapeItem | null>(null);
@@ -164,6 +204,8 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
   latestPageRef.current = page;
 
   const activeShapeRef = useRef<ShapeItem | null>(null);
+  const activeTapeRef = useRef<{ x1: number; y1: number; x2: number; y2: number; color: string } | null>(null);
+  const snappedToRulerRef = useRef<boolean>(false);
   const lassoPointsRef = useRef<Array<{ x: number; y: number }>>([]);
   const isErasingRef = useRef(false);
   const erasedDuringDragRef = useRef(false);
@@ -198,6 +240,11 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
   const [pillSubMenu, setPillSubMenu] = useState<'color' | 'more' | null>(null);
   const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
   const [selectedStickerId, setSelectedStickerId] = useState<string | null>(null);
+  const [lassoFontId, setLassoFontId] = useState<HandwritingFontId>(handwritingFont);
+
+  useEffect(() => {
+    setLassoFontId(handwritingFont);
+  }, [handwritingFont]);
 
   const prevImageCountRef = useRef<number>(page.images.length);
   const prevStickerCountRef = useRef<number>((page.stickers ?? []).length);
@@ -216,6 +263,7 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
 
   const stickers = page.stickers ?? [];
   const stickyNotes = page.stickyNotes ?? [];
+  const studyTapes = page.studyTapes ?? [];
 
   // Auto-select newly added images / stickers / sticky notes
   useEffect(() => {
@@ -472,11 +520,17 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
     }
   }, []);
 
+  // Guarantee ONLY newly drawn handwriting converts after toggling Write-to-Font ON
+  useEffect(() => {
+    pendingNeatIdsRef.current = [];
+    clearNeatTimer();
+  }, [neatWritingMode, page.id, clearNeatTimer]);
+
   const scheduleNeatConversion = useCallback(() => {
     clearNeatTimer();
     if (neatWritingMode === 'off' || pendingNeatIdsRef.current.length === 0) return;
 
-    const delayMs = neatWritingMode === 'font' ? 1200 : 900;
+    const delayMs = neatWritingMode === 'font' ? 1350 : 900;
     neatTimerRef.current = window.setTimeout(() => {
       neatTimerRef.current = null;
       const batchIds = [...pendingNeatIdsRef.current];
@@ -543,6 +597,26 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
     if (activeShapeRef.current) {
       drawShape(ctx, activeShapeRef.current);
     }
+    if (activeTapeRef.current) {
+      const preview = normalizeStudyTapeRect(
+        activeTapeRef.current.x1,
+        activeTapeRef.current.y1,
+        activeTapeRef.current.x2,
+        activeTapeRef.current.y2,
+        page.width,
+        page.height
+      );
+      if (preview) {
+        const pal = getStudyTapePalette(activeTapeRef.current.color);
+        ctx.save();
+        ctx.fillStyle = pal.hex;
+        ctx.fillRect(preview.x, preview.y, preview.width, preview.height);
+        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(preview.x, preview.y, preview.width, preview.height);
+        ctx.restore();
+      }
+    }
     if (lassoPointsRef.current.length > 1) {
       ctx.save();
       ctx.strokeStyle = '#2563EB';
@@ -559,7 +633,7 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
       ctx.stroke();
       ctx.restore();
     }
-  }, [settledZoom, effectiveDpr]);
+  }, [settledZoom, effectiveDpr, page.width, page.height]);
 
   const scheduleLiveOverlay = useCallback(() => {
     if (liveDrawRafRef.current === null) {
@@ -647,6 +721,28 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
     };
   };
 
+  const clientToLogicalMaybeRuler = (
+    clientX: number,
+    clientY: number,
+    rect: DOMRect,
+    thresholdPx: number
+  ): { x: number; y: number; snapped: boolean } => {
+    if (rulerState?.open && workspaceRef?.current) {
+      const wsRect = workspaceRef.current.getBoundingClientRect();
+      const snap = snapPointToRulerEdge(
+        { x: clientX - wsRect.left, y: clientY - wsRect.top },
+        rulerState,
+        thresholdPx
+      );
+      if (snap.snapped) {
+        const pt = clientToLogical(wsRect.left + snap.x, wsRect.top + snap.y, rect);
+        return { x: pt.x, y: pt.y, snapped: true };
+      }
+    }
+    const pt = clientToLogical(clientX, clientY, rect);
+    return { x: pt.x, y: pt.y, snapped: false };
+  };
+
   const eraseAtPoint = (x: number, y: number) => {
     const res = erasePageAtPoint(latestPageRef.current, x, y, eraserRadius, eraserMode);
     if (!res.changed) return;
@@ -680,6 +776,7 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
 
     const rect = e.currentTarget.getBoundingClientRect();
     const { x, y } = clientToLogical(e.clientX, e.clientY, rect);
+    updateCursorFollower(e, true);
 
     if (
       activeTool === 'pan' ||
@@ -739,6 +836,19 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
       return;
     }
 
+    if (activeTool === 'tape') {
+      onSetSelection(null);
+      activeTapeRef.current = {
+        x1: x,
+        y1: y,
+        x2: x,
+        y2: y,
+        color: activeTapeColor,
+      };
+      scheduleLiveOverlay();
+      return;
+    }
+
     if (activeTool === 'shape') {
       onSetSelection(null);
       const sx = alignObjects ? snapValueToGrid(x, 12) : x;
@@ -762,11 +872,13 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
       onSetSelection(null);
       clearNeatTimer();
       snappedHeldShapeRef.current = null;
+      const rulerPt = clientToLogicalMaybeRuler(e.clientX, e.clientY, rect, 22);
+      snappedToRulerRef.current = rulerPt.snapped;
       const isStylus = e.pointerType === 'pen' && e.pressure > 0;
       const pressure = isStylus ? normalizePoliteStylusPressure(e.pressure) : 0.6;
       lastSampleTimeRef.current = performance.now();
 
-      const pt: StrokePoint = { x, y, pressure };
+      const pt: StrokePoint = { x: rulerPt.x, y: rulerPt.y, pressure };
       activeStrokeRef.current = {
         id: createId('stroke'),
         tool: activeTool,
@@ -783,6 +895,7 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const { x, y } = clientToLogical(e.clientX, e.clientY, rect);
+    updateCursorFollower(e, true);
 
     if (activeTool === 'laser') {
       if (laserMode === 'dot' || e.buttons > 0) {
@@ -839,6 +952,16 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
       return;
     }
 
+    if (activeTapeRef.current) {
+      activeTapeRef.current = {
+        ...activeTapeRef.current,
+        x2: x,
+        y2: y,
+      };
+      scheduleLiveOverlay();
+      return;
+    }
+
     if (activeShapeRef.current) {
       const sx2 = alignObjects ? snapValueToGrid(x, 12) : x;
       const sy2 = alignObjects ? snapValueToGrid(y, 12) : y;
@@ -864,7 +987,17 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
       const blend = (smoothStrength / 500) * 0.68;
 
       for (const sample of eventsToProcess) {
-        const ptCoords = clientToLogical(sample.clientX, sample.clientY, rect);
+        const rulerThreshold = snappedToRulerRef.current ? 85 : 22;
+        const snappedPt = clientToLogicalMaybeRuler(
+          sample.clientX,
+          sample.clientY,
+          rect,
+          rulerThreshold
+        );
+        if (snappedPt.snapped) {
+          snappedToRulerRef.current = true;
+        }
+        const ptCoords = { x: snappedPt.x, y: snappedPt.y };
         const last = pts[pts.length - 1];
         const dist = Math.hypot(ptCoords.x - last.x, ptCoords.y - last.y);
         if (dist < 1.0) continue;
@@ -881,8 +1014,8 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
           ? normalizePoliteStylusPressure(sample.pressure)
           : computeVelocityPressure(last, ptCoords, dt);
 
-        const smoothX = last.x * blend + ptCoords.x * (1 - blend);
-        const smoothY = last.y * blend + ptCoords.y * (1 - blend);
+        const smoothX = snappedPt.snapped ? ptCoords.x : last.x * blend + ptCoords.x * (1 - blend);
+        const smoothY = snappedPt.snapped ? ptCoords.y : last.y * blend + ptCoords.y * (1 - blend);
         const smoothP = last.pressure * 0.65 + rawPressure * 0.35;
 
         pts.push({ x: smoothX, y: smoothY, pressure: smoothP });
@@ -899,6 +1032,18 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
     clearHoldTimer();
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    const container = containerRef.current;
+    if (container && cursorFollowerRef.current) {
+      const rect = container.getBoundingClientRect();
+      if (
+        e.clientX < rect.left ||
+        e.clientX > rect.right ||
+        e.clientY < rect.top ||
+        e.clientY > rect.bottom
+      ) {
+        cursorFollowerRef.current.style.opacity = '0';
+      }
     }
 
     if (isErasingRef.current) {
@@ -936,7 +1081,8 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
           res.textIds.length > 0 ||
           res.imageIds.length > 0 ||
           res.stickyNoteIds.length > 0 ||
-          res.stickerIds.length > 0)
+          res.stickerIds.length > 0 ||
+          res.studyTapeIds.length > 0)
       ) {
         onSetSelection({
           pageId: page.id,
@@ -946,12 +1092,65 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
           imageIds: res.imageIds,
           stickyNoteIds: res.stickyNoteIds,
           stickerIds: res.stickerIds,
+          studyTapeIds: res.studyTapeIds,
           bounds: res.bounds,
         });
       }
       return;
     }
     lassoPointsRef.current = [];
+
+    if (activeTapeRef.current) {
+      const draft = activeTapeRef.current;
+      activeTapeRef.current = null;
+      clearLiveCanvas();
+      const dragDist = Math.hypot(draft.x2 - draft.x1, draft.y2 - draft.y1);
+      if (dragDist < 8) {
+        // Tap toggles reveal/hide on an existing Study Tape mask under pointer
+        const hit = [...studyTapes]
+          .reverse()
+          .find((t) => hitTestStudyTape(t, draft.x1, draft.y1, 4));
+        if (hit) {
+          onUpdatePage(
+            page.id,
+            (prev) => ({
+              ...prev,
+              studyTapes: toggleStudyTapeReveal(prev.studyTapes ?? [], hit.id),
+            }),
+            true
+          );
+        }
+      } else {
+        const rectTape = normalizeStudyTapeRect(
+          draft.x1,
+          draft.y1,
+          draft.x2,
+          draft.y2,
+          page.width,
+          page.height
+        );
+        if (rectTape) {
+          const newTape: StudyTapeItem = {
+            id: createId('tape'),
+            x: rectTape.x,
+            y: rectTape.y,
+            width: rectTape.width,
+            height: rectTape.height,
+            color: draft.color,
+            revealed: false,
+          };
+          onUpdatePage(
+            page.id,
+            (prev) => ({
+              ...prev,
+              studyTapes: [...(prev.studyTapes ?? []), newTape],
+            }),
+            true
+          );
+        }
+      }
+      return;
+    }
 
     if (activeShapeRef.current) {
       const shape = activeShapeRef.current;
@@ -987,6 +1186,7 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
     }
 
     if (activeStrokeRef.current) {
+      snappedToRulerRef.current = false;
       const rawStroke = activeStrokeRef.current;
       activeStrokeRef.current = null;
       clearLiveCanvas();
@@ -1058,11 +1258,11 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
     );
   };
 
-  const handleConvertSelectionToFont = () => {
+  const handleConvertSelectionToFont = (fontOverride?: HandwritingFontId) => {
     if (!selection || selection.pageId !== page.id || selection.strokeIds.length === 0) return;
     const ids = [...selection.strokeIds];
     onSetSelection(null);
-    void onConvertStrokesToFont(page.id, ids);
+    void onConvertStrokesToFont(page.id, ids, fontOverride ?? lassoFontId);
   };
 
   const handleDeleteSelection = () => {
@@ -1073,6 +1273,7 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
     const imageSet = new Set(selection.imageIds);
     const stickySet = new Set(selection.stickyNoteIds ?? []);
     const stickerSet = new Set(selection.stickerIds ?? []);
+    const tapeSet = new Set(selection.studyTapeIds ?? []);
 
     onUpdatePage(
       page.id,
@@ -1084,6 +1285,7 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
         images: prev.images.filter((im) => !imageSet.has(im.id)),
         stickyNotes: (prev.stickyNotes ?? []).filter((sn) => !stickySet.has(sn.id)),
         stickers: (prev.stickers ?? []).filter((st) => !stickerSet.has(st.id)),
+        studyTapes: (prev.studyTapes ?? []).filter((tp) => !tapeSet.has(tp.id)),
       }),
       true
     );
@@ -1098,6 +1300,7 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
     const imageSet = new Set(selection.imageIds);
     const stickySet = new Set(selection.stickyNoteIds ?? []);
     const stickerSet = new Set(selection.stickerIds ?? []);
+    const tapeSet = new Set(selection.studyTapeIds ?? []);
     const offset = 24;
 
     const newStrokes: InkStroke[] = page.strokes
@@ -1149,6 +1352,14 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
         x: st.x + offset,
         y: st.y + offset,
       }));
+    const newStudyTapes: StudyTapeItem[] = studyTapes
+      .filter((tp) => tapeSet.has(tp.id))
+      .map((tp) => ({
+        ...tp,
+        id: createId('tape'),
+        x: tp.x + offset,
+        y: tp.y + offset,
+      }));
 
     onUpdatePage(
       page.id,
@@ -1160,6 +1371,7 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
         images: [...prev.images, ...newImages],
         stickyNotes: [...(prev.stickyNotes ?? []), ...newStickyNotes],
         stickers: [...(prev.stickers ?? []), ...newStickers],
+        studyTapes: [...(prev.studyTapes ?? []), ...newStudyTapes],
       }),
       true
     );
@@ -1171,6 +1383,7 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
       imageIds: newImages.map((im) => im.id),
       stickyNoteIds: newStickyNotes.map((sn) => sn.id),
       stickerIds: newStickers.map((st) => st.id),
+      studyTapeIds: newStudyTapes.map((tp) => tp.id),
       bounds: {
         ...selection.bounds,
         x: selection.bounds.x + offset,
@@ -1490,18 +1703,28 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
     );
   };
 
+  const isFollowerTool =
+    activeTool === 'pen' ||
+    activeTool === 'fountain' ||
+    activeTool === 'highlighter' ||
+    activeTool === 'eraser' ||
+    activeTool === 'shape' ||
+    activeTool === 'laser';
+
   const cursorClass =
     activeTool === 'pan'
       ? 'cursor-grab active:cursor-grabbing'
       : activeTool === 'text'
         ? 'cursor-text'
-        : activeTool === 'sticky-note'
-          ? 'cursor-copy'
-          : '';
+        : activeTool === 'sticky-note' || activeTool === 'tape'
+          ? 'cursor-crosshair'
+          : isFollowerTool
+            ? 'cursor-none'
+            : '';
 
   const customCursor = useMemo(
-    () => buildInkCursorCss(activeTool, penColor, strokeWidth, highlighterWidth, settledZoom),
-    [activeTool, penColor, strokeWidth, highlighterWidth, settledZoom]
+    () => buildInkCursorCss(activeTool, penColor, strokeWidth, highlighterWidth, settledZoom, eraserRadius),
+    [activeTool, penColor, strokeWidth, highlighterWidth, settledZoom, eraserRadius]
   );
 
   const pageSelection = selection && selection.pageId === page.id ? selection : null;
@@ -1526,6 +1749,7 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
       data-image-count={page.images.length}
       data-sticky-count={stickyNotes.length}
       data-sticker-count={stickers.length}
+      data-tape-count={studyTapes.length}
       onClick={() => {
         onFocusPage(page.id);
         setSelectedImageId(null);
@@ -1572,6 +1796,8 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
+          onPointerEnter={(e) => updateCursorFollower(e, true)}
+          onPointerLeave={(e) => updateCursorFollower(e, false)}
           onClick={(e) => {
             if (activeTool === 'text') {
               e.stopPropagation();
@@ -1628,7 +1854,7 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
               onSetSelection(null);
             }
           }}
-          style={customCursor ? { cursor: customCursor } : undefined}
+          style={!isFollowerTool && customCursor ? { cursor: customCursor } : undefined}
           className={`absolute inset-0 w-full h-full block ${cursorClass} ${
             activeTool === 'pan' ? 'pointer-events-none' : 'touch-none'
           }`}
@@ -2272,6 +2498,71 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
           );
         })}
 
+        {/* Layer 4.5: Active Recall Study Tape Masks (covers ink + converted text until tapped) */}
+        {studyTapes.map((tape) => {
+          const pal = getStudyTapePalette(tape.color);
+          const isTappable = activeTool === 'pan';
+          return (
+            <div
+              key={tape.id}
+              data-testid={`study-tape-${tape.id}`}
+              data-revealed={tape.revealed ? 'true' : 'false'}
+              role={isTappable ? 'button' : undefined}
+              tabIndex={isTappable ? 0 : undefined}
+              aria-label={tape.revealed ? 'Cover study tape mask' : 'Peek study tape mask'}
+              onPointerDown={(ev) => {
+                if (isTappable) ev.stopPropagation();
+              }}
+              onClick={(ev) => {
+                if (!isTappable) return;
+                ev.stopPropagation();
+                onUpdatePage(
+                  page.id,
+                  (prev) => ({
+                    ...prev,
+                    studyTapes: toggleStudyTapeReveal(prev.studyTapes ?? [], tape.id),
+                  }),
+                  true
+                );
+              }}
+              style={{
+                left: `${tape.x * settledZoom}px`,
+                top: `${tape.y * settledZoom}px`,
+                width: `${tape.width * settledZoom}px`,
+                height: `${tape.height * settledZoom}px`,
+                backgroundColor: tape.revealed ? 'rgba(15, 23, 42, 0.06)' : pal.hex,
+                borderColor: pal.stripe,
+                backgroundImage: tape.revealed
+                  ? undefined
+                  : 'repeating-linear-gradient(-45deg, transparent, transparent 7px, rgba(255,255,255,0.12) 7px, rgba(255,255,255,0.12) 10px)',
+              }}
+              className={`absolute z-19 rounded-[3px] transition-opacity ${
+                tape.revealed
+                  ? 'border border-dashed opacity-75'
+                  : 'border shadow-[0_2px_6px_rgba(0,0,0,0.22)] opacity-98'
+              } ${isTappable ? 'cursor-pointer pointer-events-auto' : 'pointer-events-none'}`}
+            >
+              {!tape.revealed && tape.width * settledZoom >= 54 && (
+                <span className="absolute inset-0 flex items-center justify-center text-[10px] font-semibold tracking-wide text-white/80 uppercase select-none">
+                  Tap to Reveal
+                </span>
+              )}
+            </div>
+          );
+        })}
+
+        {/* Active Write-to-Font subtle badge on active page */}
+        {isActivePage &&
+          neatWritingMode === 'font' &&
+          (activeTool === 'pen' || activeTool === 'fountain') && (
+            <div
+              data-testid="page-write-to-font-badge"
+              className="pointer-events-none absolute top-2.5 right-2.5 z-20 px-2.5 py-1 rounded-md bg-blue-600/92 text-white text-[10.5px] font-semibold shadow-sm tracking-tight"
+            >
+              Aa Write → Font ({getHandwritingFontOption(handwritingFont).label})
+            </div>
+          )}
+
         {/* Layer 5: Lasso Selection Bounding Box & Actions */}
         {pageSelection && (
           <div
@@ -2283,32 +2574,50 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
               height: `${pageSelection.bounds.height * settledZoom}px`,
             }}
           >
-            <div className="absolute -top-9 left-0 flex items-center gap-1 bg-slate-900 text-white px-1.5 py-1 rounded-md shadow-md pointer-events-auto">
+            <div className="absolute -top-10 left-0 flex items-center gap-1 bg-[#141820] text-white border border-white/15 px-1.5 py-1 rounded-lg shadow-xl pointer-events-auto">
               {pageSelection.strokeIds.length > 0 && (
                 <>
                   <button
                     type="button"
+                    data-testid="lasso-smooth-ink-btn"
                     onClick={(ev) => {
                       ev.stopPropagation();
                       handleBeautifySelection();
                     }}
-                    aria-label="Straighten and beautify selected handwriting"
-                    className="px-1.5 py-0.5 hover:bg-blue-500/30 text-blue-200 rounded text-[11px] font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                    aria-label="Straighten and smooth selected handwriting"
+                    className="h-6 px-2 hover:bg-white/12 text-slate-200 rounded text-[11px] font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap"
                   >
-                    <Wand2 className="w-3.5 h-3.5" />
-                    <span>Smooth</span>
+                    <Wand2 className="w-3 h-3 text-blue-300" />
+                    <span>Smooth Ink</span>
                   </button>
+                  <div className="w-px h-4 bg-white/15" />
+                  <select
+                    aria-label="Conversion font style"
+                    value={lassoFontId}
+                    onClick={(ev) => ev.stopPropagation()}
+                    onChange={(ev) => setLassoFontId(ev.target.value as HandwritingFontId)}
+                    className="h-6 bg-white/10 text-slate-100 rounded px-1.5 text-[11px] outline-none border border-white/12"
+                  >
+                    {HANDWRITING_FONTS.map((f) => (
+                      <option key={f.id} value={f.id} className="text-slate-900">
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
                   <button
                     type="button"
+                    data-testid="lasso-convert-font-btn"
                     onClick={(ev) => {
                       ev.stopPropagation();
-                      handleConvertSelectionToFont();
+                      handleConvertSelectionToFont(lassoFontId);
                     }}
-                    aria-label="Convert selected handwriting to neat font"
-                    className="px-1.5 py-0.5 bg-blue-600/80 hover:bg-blue-500 text-white rounded text-[11px] font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                    aria-label="Convert circled writing into selected font"
+                    className="h-6 px-2 bg-blue-600 hover:bg-blue-500 text-white rounded text-[11px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap"
                   >
-                    <span>Neat Font</span>
+                    <Sparkles className="w-3 h-3" />
+                    <span>Convert → Font</span>
                   </button>
+                  <div className="w-px h-4 bg-white/15" />
                 </>
               )}
               <button
@@ -2343,6 +2652,82 @@ export const NotePageCanvas: React.FC<NotePageCanvasProps> = React.memo(({
           </div>
         )}
       </div>
+
+      {/* Guaranteed Visible Live Precision Writing & Circular Eraser Cursor Follower */}
+      {isFollowerTool && (
+        <div
+          ref={cursorFollowerRef}
+          data-testid="live-cursor-follower"
+          aria-hidden="true"
+          className="pointer-events-none absolute z-50 left-0 top-0 opacity-0 will-change-transform select-none"
+          style={{ transform: 'translate3d(-9999px, -9999px, 0)' }}
+        >
+          {activeTool === 'eraser' && (
+            <div
+              data-testid="circular-eraser-cursor"
+              style={{
+                width: `${Math.max(16, Math.round(eraserRadius * 2 * zoom))}px`,
+                height: `${Math.max(16, Math.round(eraserRadius * 2 * zoom))}px`,
+                transform: 'translate(-50%, -50%)',
+              }}
+              className="rounded-full border-2 border-white shadow-[0_0_0_1.5px_rgba(15,23,42,0.85),0_2px_8px_rgba(0,0,0,0.35)] bg-sky-400/25 flex items-center justify-center transition-[width,height] duration-75"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-slate-900 border border-white block" />
+            </div>
+          )}
+
+          {(activeTool === 'pen' || activeTool === 'fountain') && (
+            <div
+              data-testid="precision-pen-cursor"
+              style={{
+                width: `${Math.max(7, Math.min(24, Math.round(strokeWidth * zoom + 3)))}px`,
+                height: `${Math.max(7, Math.min(24, Math.round(strokeWidth * zoom + 3)))}px`,
+                transform: 'translate(-50%, -50%)',
+              }}
+              className="rounded-full border-[1.5px] border-white shadow-[0_0_0_1.2px_rgba(15,23,42,0.9),0_1px_3px_rgba(0,0,0,0.45)] flex items-center justify-center p-0.5"
+            >
+              <span
+                className="w-full h-full rounded-full block"
+                style={{ backgroundColor: penColor }}
+              />
+            </div>
+          )}
+
+          {activeTool === 'highlighter' && (
+            <div
+              data-testid="highlighter-cursor"
+              style={{
+                width: `${Math.max(12, Math.min(36, Math.round(highlighterWidth * zoom)))}px`,
+                height: `${Math.max(12, Math.min(36, Math.round(highlighterWidth * zoom)))}px`,
+                transform: 'translate(-50%, -50%)',
+                backgroundColor: penColor,
+              }}
+              className="rounded-full border-[1.5px] border-white/95 shadow-[0_0_0_1.2px_rgba(15,23,42,0.7)] opacity-65 block"
+            />
+          )}
+
+          {activeTool === 'shape' && (
+            <div
+              style={{ transform: 'translate(-50%, -50%)' }}
+              className="w-4 h-4 flex items-center justify-center"
+            >
+              <span
+                className="w-2.5 h-2.5 rounded-full border border-white shadow-[0_0_0_1.2px_rgba(15,23,42,0.85)] block"
+                style={{ backgroundColor: penColor }}
+              />
+            </div>
+          )}
+
+          {activeTool === 'laser' && (
+            <div
+              style={{ transform: 'translate(-50%, -50%)' }}
+              className="w-4 h-4 flex items-center justify-center"
+            >
+              <span className="w-3.5 h-3.5 rounded-full bg-red-500 border border-white shadow-[0_0_12px_rgba(239,68,68,0.95)] block" />
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 });

@@ -21,6 +21,7 @@ import type {
   WorkspaceTheme,
 } from '../types/notes';
 import type { SmoothingLevel } from '../utils/handwritingBeautifier';
+import type { RulerState } from '../utils/rulerGeometry';
 import type { SplitPdfSide } from '../utils/splitWorkspace';
 import { NotePageCanvas } from './NotePageCanvas';
 
@@ -41,6 +42,7 @@ interface SplitPdfPaneProps {
   eraserAutoDeselect?: boolean;
   laserMode?: LaserMode;
   activeStickyColor?: string;
+  activeTapeColor?: string;
   penColor: string;
   strokeWidth: number;
   highlighterWidth: number;
@@ -51,6 +53,8 @@ interface SplitPdfPaneProps {
   neatWritingMode: NeatWritingMode;
   handwritingFont: HandwritingFontId;
   alignObjects: boolean;
+  rulerState?: RulerState;
+  workspaceRef?: React.RefObject<HTMLDivElement | null>;
   pdfBytesMap: Map<string, Uint8Array>;
   selection: SelectionState | null;
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
@@ -65,7 +69,11 @@ interface SplitPdfPaneProps {
   onFocusPage: (pageId: string) => void;
   onUpdatePage: (pageId: string, updater: (prev: PageData) => PageData, recordHistory?: boolean) => void;
   onSetSelection: (sel: SelectionState | null) => void;
-  onConvertStrokesToFont: (pageId: string, strokeIds: string[]) => Promise<void>;
+  onConvertStrokesToFont: (
+    pageId: string,
+    strokeIds: string[],
+    fontOverride?: HandwritingFontId
+  ) => Promise<void>;
   onAutoDeselectEraser?: () => void;
 }
 
@@ -86,6 +94,7 @@ export const SplitPdfPane: React.FC<SplitPdfPaneProps> = React.memo(({
   eraserAutoDeselect,
   laserMode,
   activeStickyColor,
+  activeTapeColor,
   penColor,
   strokeWidth,
   highlighterWidth,
@@ -96,6 +105,8 @@ export const SplitPdfPane: React.FC<SplitPdfPaneProps> = React.memo(({
   neatWritingMode,
   handwritingFont,
   alignObjects,
+  rulerState,
+  workspaceRef,
   pdfBytesMap,
   selection,
   scrollContainerRef,
@@ -321,6 +332,7 @@ export const SplitPdfPane: React.FC<SplitPdfPaneProps> = React.memo(({
                 eraserAutoDeselect={eraserAutoDeselect}
                 laserMode={laserMode}
                 activeStickyColor={activeStickyColor}
+                activeTapeColor={activeTapeColor}
                 penColor={penColor}
                 strokeWidth={strokeWidth}
                 highlighterWidth={highlighterWidth}
@@ -331,6 +343,8 @@ export const SplitPdfPane: React.FC<SplitPdfPaneProps> = React.memo(({
                 neatWritingMode={neatWritingMode}
                 handwritingFont={handwritingFont}
                 alignObjects={alignObjects}
+                rulerState={rulerState}
+                workspaceRef={workspaceRef}
                 pdfBytes={page.pdfSourceId ? pdfBytesMap.get(page.pdfSourceId) ?? null : null}
                 selection={selection && selection.pageId === page.id ? selection : null}
                 isActivePage={page.id === activeSplitPageId}

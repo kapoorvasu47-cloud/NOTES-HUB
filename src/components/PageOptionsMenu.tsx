@@ -44,7 +44,7 @@ interface PageOptionsMenuProps {
   onChangePaperStyle: (style: PaperStyle) => void;
   onOpenTemplateModal: () => void;
   onDeleteSpecificItems: (
-    kind: 'strokes' | 'shapes' | 'texts' | 'images' | 'stickyNotes' | 'stickers'
+    kind: 'strokes' | 'shapes' | 'texts' | 'images' | 'stickyNotes' | 'stickers' | 'studyTapes'
   ) => void;
   onClearPage: () => void;
   onMovePageToTrash: () => void;
@@ -485,6 +485,17 @@ export const PageOptionsMenu: React.FC<PageOptionsMenuProps> = ({
                 className="px-2 py-1.5 rounded-lg bg-white/10 hover:bg-red-500/25 disabled:opacity-35 text-[11px] text-left"
               >
                 Stickers ({activePage.stickers?.length ?? 0})
+              </button>
+              <button
+                type="button"
+                disabled={(activePage.studyTapes?.length ?? 0) === 0}
+                onClick={() => {
+                  onDeleteSpecificItems('studyTapes');
+                  onClose();
+                }}
+                className="px-2 py-1.5 rounded-lg bg-white/10 hover:bg-red-500/25 disabled:opacity-35 text-[11px] text-left col-span-2"
+              >
+                Study Tapes ({activePage.studyTapes?.length ?? 0})
               </button>
             </div>
           )}

@@ -245,6 +245,7 @@ export function selectByLassoPolygon(
   imageIds: string[];
   stickyNoteIds: string[];
   stickerIds: string[];
+  studyTapeIds: string[];
   bounds: BoundingBox | null;
 } {
   const strokeIds: string[] = [];
@@ -253,6 +254,7 @@ export function selectByLassoPolygon(
   const imageIds: string[] = [];
   const stickyNoteIds: string[] = [];
   const stickerIds: string[] = [];
+  const studyTapeIds: string[] = [];
   const boxes: BoundingBox[] = [];
 
   for (const stroke of page.strokes) {
@@ -312,6 +314,15 @@ export function selectByLassoPolygon(
     }
   }
 
+  for (const tp of page.studyTapes ?? []) {
+    const b = { x: tp.x, y: tp.y, width: tp.width, height: tp.height };
+    const center = { x: tp.x + tp.width / 2, y: tp.y + tp.height / 2 };
+    if (pointInPolygon(center, polygon)) {
+      studyTapeIds.push(tp.id);
+      boxes.push(b);
+    }
+  }
+
   return {
     strokeIds,
     shapeIds,
@@ -319,6 +330,7 @@ export function selectByLassoPolygon(
     imageIds,
     stickyNoteIds,
     stickerIds,
+    studyTapeIds,
     bounds: mergeBounds(boxes),
   };
 }
@@ -332,6 +344,7 @@ export function translatePageSelection(
     imageIds: string[];
     stickyNoteIds?: string[];
     stickerIds?: string[];
+    studyTapeIds?: string[];
   },
   dx: number,
   dy: number
@@ -342,6 +355,7 @@ export function translatePageSelection(
   const imageSet = new Set(selection.imageIds);
   const stickySet = new Set(selection.stickyNoteIds ?? []);
   const stickerSet = new Set(selection.stickerIds ?? []);
+  const tapeSet = new Set(selection.studyTapeIds ?? []);
 
   return {
     ...page,
@@ -364,6 +378,9 @@ export function translatePageSelection(
     ),
     stickers: (page.stickers ?? []).map((st) =>
       stickerSet.has(st.id) ? { ...st, x: st.x + dx, y: st.y + dy } : st
+    ),
+    studyTapes: (page.studyTapes ?? []).map((tp) =>
+      tapeSet.has(tp.id) ? { ...tp, x: tp.x + dx, y: tp.y + dy } : tp
     ),
   };
 }
